@@ -37,31 +37,6 @@ function create_new_report_by_key_diff() {
   ' "$baseline_report_filename" "$current_report_filename" > "$output_report_filename"
 }
 
-function create_pr_issues_report_json() {
-  local issues_filename="$1"
-  local commit_data_filename="$2"
-
-  # Check if the file exists
-  if [[ ! -f "$commit_data_filename" ]]; then
-      echo "Error: File '$commit_data_filename' not found!"
-      exit 1
-  fi
-
-  echo "[" > "$issues_filename"
-  while read -r CREATED_AT AUTHOR_EMAIL; do
-    # Format the date and URL encode the '+' in one line (only for timezone)
-    FORMATTED_CREATED_AT=$(date -d "$CREATED_AT" +"%Y-%m-%dT%H:%M:%S%z")
-    ENCODED_CREATED_AT=${FORMATTED_CREATED_AT//+/%2B}
-
-    # URL encode only special characters in the email address (e.g. @, ., +)
-    ENCODED_EMAIL=${AUTHOR_EMAIL//+/%2B}
-
-    # Call your function to fetch and append issues
-    fetch_and_append_issues "$issues_filename" "&createdAt=$ENCODED_CREATED_AT&author=$ENCODED_EMAIL"
-  done < "$commit_data_filename"
-  echo "]" >> "$issues_filename"
-}
-
 function create_n_days_issues_report_json() {
   local issues_filename="$1"
   local n_days="$2"
@@ -118,25 +93,38 @@ function fetch_and_append_issues() {
   done
 }
 
-function create_pr_hotspots_report_json() {
-  local input_hotspots_filename="$1"
-  local output_report_filename="$2"
-  local commit_data_filename="$3"
+function period_to_days() {
+  local period="$1"
+  local total=0
+  local rest="$period"
 
-  echo "[" > "$output_report_filename"
-  while read -r CREATED_AT AUTHOR_EMAIL; do
-    FORMATTED_CREATED_AT=$(date -d "$CREATED_AT" +"%Y-%m-%dT%H:%M:%S%z")
-    matching_entries=$(jq "[.[] | select(.author == \"$AUTHOR_EMAIL\" and .creationDate == \"$FORMATTED_CREATED_AT\")]" "$input_hotspots_filename")
-    echo "${matching_entries:-[]}" | jq -r 'if length==0 then empty else map(@json) | join(",") end' >> "$output_report_filename"
-  done < "$commit_data_filename"
-  echo "]" >> "$output_report_filename"
+  # Accept Sonar-style periods such as 30d, 2w, 1m or 1m2w; months and years are approximated.
+  while [[ "$rest" =~ ^([0-9]+)([dwmy])(.*)$ ]]; do
+    case "${BASH_REMATCH[2]}" in
+      d) total=$((total + BASH_REMATCH[1])) ;;
+      w) total=$((total + BASH_REMATCH[1] * 7)) ;;
+      m) total=$((total + BASH_REMATCH[1] * 30)) ;;
+      y) total=$((total + BASH_REMATCH[1] * 365)) ;;
+    esac
+    rest="${BASH_REMATCH[3]}"
+  done
+
+  if [ "$rest" != "" ] || [ "$period" = "" ]; then
+    echo "Unsupported new-code period '${period}'; use values like 30d, 2w, 1m or 1y." >&2
+    exit 1
+  fi
+
+  echo "$total"
 }
 
 function create_n_days_hotspots_report_json() {
   local input_hotspots_filename="$1"
   local output_report_filename="$2"
   local n_days="$3"
-  local n_days_num=${n_days%d}
+  local n_days_num
+
+  # Hotspots have no createdInLast API filter, so convert the same period syntax issues accept into days.
+  n_days_num=$(period_to_days "$n_days")
 
   cutoff_date=$(date -d "$n_days_num days ago" +"%Y-%m-%dT%H:%M:%S%z")
   echo "Cutoff date: $cutoff_date"

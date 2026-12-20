@@ -44,19 +44,23 @@ function generate_new_findings_md() {
     def finding_url:
       "https://github.com/\($repository)/blob/\($commit_sha)/\(file_path)#L\(line_number)";
 
+    # Sonar enums read as shouting in a PR comment; title-case them for display.
+    def humanize:
+      tostring | ascii_downcase | split("_") | map((.[0:1] | ascii_upcase) + .[1:]) | join(" ");
+
     ((.[0] // []) + (.[1] // [])) as $findings |
     if ($findings | length) == 0 then
       ""
     else
-      "### New findings\n" +
+      "#### New findings\n\n" +
       "| Type | Severity | Location | Rule | Message |\n" +
       "|------|----------|----------|------|---------|\n" +
       (
         $findings[0:$max_findings]
         | map(
-          "| \(finding_kind | md_escape) | \(finding_severity | md_escape) | " +
+          "| \(finding_kind | humanize | md_escape) | \(finding_severity | humanize | md_escape) | " +
           "[\(file_path | md_escape):\(line_number)](\(finding_url)) | " +
-          "\(finding_rule | md_escape) | \((.message // "") | md_escape) |"
+          "`\(finding_rule)` | \((.message // "") | md_escape) |"
         )
         | join("\n")
       ) +
@@ -101,8 +105,15 @@ function emit_github_annotations() {
     def finding_rule:
       (.rule // .ruleKey // "-");
 
+    def finding_severity:
+      (.severity // .vulnerabilityProbability // "-");
+
+    # Match the summary wording so check annotations do not show raw Sonar enums.
+    def humanize:
+      tostring | ascii_downcase | split("_") | map((.[0:1] | ascii_upcase) + .[1:]) | join(" ");
+
     ((.[0] // []) + (.[1] // []))[] |
-      "::warning file=\(file_path | property_escape),line=\(line_number),title=\((finding_kind + " " + finding_rule) | property_escape)::\((.message // "") | command_escape)"
+      "::warning file=\(file_path | property_escape),line=\(line_number),title=\("Scanwise \(finding_kind | humanize) (\(finding_severity | humanize)): \(finding_rule)" | property_escape)::\((.message // "") | command_escape)"
   ' "$new_issues_report_json_path" "$new_hotspots_report_json_path"
 }
 
@@ -111,7 +122,7 @@ function generate_issues_report_md() {
   local output_md_path="$2"
 
   {
-    echo "### 🌟 **Scanwise overall Issues Details for $SONAR_PROJECT_NAME** 🌟"
+    echo "## Scanwise Issues Report: $SONAR_PROJECT_NAME"
     echo "| Type | Severity | File | Line | Effort | Author | Rule | Message |"
     echo "|------|----------|------|------|--------|--------|------|---------|"
     jq -r '
@@ -137,7 +148,7 @@ function generate_hotspots_report_md() {
   local output_md_path="$2"
   
   {
-    echo "### 🌟 **Scanwise overall security hotspots to review for $SONAR_PROJECT_NAME** 🌟";
+    echo "## Scanwise Security Hotspots Report: $SONAR_PROJECT_NAME";
     echo "| Category | Vuln. Probability | File | Line | Author | Rule | Message |";
     echo "|----------|-------------------|------|------|--------|------|---------|";
     jq -r '
@@ -157,6 +168,83 @@ function generate_hotspots_report_md() {
   } > "${output_md_path}"
 }
 
+function format_number() {
+  local value="$1"
+
+  # Missing Sonar measures should render as a dash instead of an empty table cell.
+  if ! [[ "$value" =~ ^[0-9]+$ ]]; then
+    echo "${value:--}"
+    return
+  fi
+
+  # Group digits portably; printf's thousands flag depends on the runner locale.
+  local formatted=""
+  while [ ${#value} -gt 3 ]; do
+    formatted=",${value: -3}${formatted}"
+    value="${value:0:${#value}-3}"
+  done
+  echo "${value}${formatted}"
+}
+
+function format_rating() {
+  local rating="$1"
+  local grades="ABCDE"
+  local rounded
+
+  # Sonar ratings are 1.0-5.0; show the same A-E letter grades users see in SonarQube.
+  if ! [[ "$rating" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    echo "-"
+    return
+  fi
+
+  rounded=$(printf "%.0f" "$rating")
+  if [ "$rounded" -lt 1 ] || [ "$rounded" -gt 5 ]; then
+    echo "-"
+    return
+  fi
+
+  echo "${grades:$((rounded - 1)):1}"
+}
+
+function format_new_code_period() {
+  local period="$1"
+  local amount
+  local unit
+
+  # PR runs diff against the base commit, so there is no age window to describe.
+  if [ "$period" = "" ]; then
+    echo "New code in this pull request"
+    return
+  fi
+
+  # Translate simple Sonar periods (30d, 2w, 1m, 1y) into words; show anything else verbatim.
+  if [[ "$period" =~ ^([0-9]+)([dwmy])$ ]]; then
+    amount="${BASH_REMATCH[1]}"
+    case "${BASH_REMATCH[2]}" in
+      d) unit="day" ;;
+      w) unit="week" ;;
+      m) unit="month" ;;
+      y) unit="year" ;;
+    esac
+    if [ "$amount" != "1" ]; then
+      unit="${unit}s"
+    fi
+    echo "New code (last ${amount} ${unit})"
+  else
+    echo "New code (last ${period})"
+  fi
+}
+
+function format_percent() {
+  local value="$1"
+
+  if [ "$value" = "" ] || [ "$value" = "null" ]; then
+    echo "-"
+  else
+    echo "${value}%"
+  fi
+}
+
 function generate_scanwise_analysis_summary_md() {
   local new_issues_report_json_path="$1"
   local new_hotspots_report_json_path="$2"
@@ -164,6 +252,7 @@ function generate_scanwise_analysis_summary_md() {
   local overall_code_reports_link="$4"
   local repository="${5:-}"
   local commit_sha="${6:-}"
+  local new_code_period="${7:-}"
   local new_findings_md=""
 
   # Extract metrics for New Code
@@ -171,58 +260,48 @@ function generate_scanwise_analysis_summary_md() {
   local new_bugs=$(jq '[.[] | select(.type == "BUG")] | length' "$new_issues_report_json_path")
   local new_vulnerabilities=$(jq '[.[] | select(.type == "VULNERABILITY")] | length' "$new_issues_report_json_path")
   local new_security_hotspots=$(jq 'length' "$new_hotspots_report_json_path")
+  local new_total=$((new_code_smells + new_bugs + new_vulnerabilities + new_security_hotspots))
 
   # Load Scanwise JSON Metrics Report
-  local overall_metrics_json_path=$(cat "${SONAR_GITROOT}/${SONAR_METRICS_PATH}")
+  local overall_metrics_json=$(cat "${SONAR_GITROOT}/${SONAR_METRICS_PATH}")
 
-  # Extract Metrics for Overall Code
-  local name=$(echo "$overall_metrics_json_path" | jq -r '.component.name')
-  local ncloc=$(echo "$overall_metrics_json_path" | jq -r '.component.measures[] | select(.metric == "ncloc") | .value')
-  local code_smells=$(echo "$overall_metrics_json_path" | jq -r '.component.measures[] | select(.metric == "code_smells") | .value')
-  local bugs=$(echo "$overall_metrics_json_path" | jq -r '.component.measures[] | select(.metric == "bugs") | .value')
-  local vulnerabilities=$(echo "$overall_metrics_json_path" | jq -r '.component.measures[] | select(.metric == "vulnerabilities") | .value')
-  local security_hotspots=$(echo "$overall_metrics_json_path" | jq -r '.component.measures[] | select(.metric == "security_hotspots") | .value')
-  local sqale_rating=$(echo "$overall_metrics_json_path" | jq -r '.component.measures[] | select(.metric == "sqale_rating") | .value')
-  local reliability_rating=$(echo "$overall_metrics_json_path" | jq -r '.component.measures[] | select(.metric == "reliability_rating") | .value')
-  local security_rating=$(echo "$overall_metrics_json_path" | jq -r '.component.measures[] | select(.metric == "security_rating") | .value')
-  local coverage=$(echo "$overall_metrics_json_path" | jq -r '.component.measures[] | select(.metric == "coverage") | .value')
-  local duplicated_lines_density=$(echo "$overall_metrics_json_path" | jq -r '.component.measures[] | select(.metric == "duplicated_lines_density") | .value')
-  local quality_gate_status=$(echo "$overall_metrics_json_path" | jq -r '.component.measures[] | select(.metric == "quality_gate_details") | .value | fromjson | .level')
-
-  # Helper function to generate stars
-  generate_stars() {
-    local rating=$1
-    # Round rating to nearest integer if it's a float
-    local rounded_rating=$(printf "%.0f" "$rating")
-
-    # Build full stars (★) and empty stars (☆)
-    local full_stars=$(printf '★%.0s' $(seq 1 $((6 - rounded_rating))))
-    local empty_stars=$(printf '☆%.0s' $(seq 1  $((rounded_rating - 1))))
-
-    if [[ $((6 - rounded_rating)) -eq 5 ]]; then
-      echo "$full_stars"
-    else
-      echo "$full_stars$empty_stars"
-    fi
+  measure() {
+    echo "$overall_metrics_json" | jq -r --arg metric "$1" '.component.measures[] | select(.metric == $metric) | .value'
   }
 
-  # Generate Ratings
-  local sqale_stars=$(generate_stars "$sqale_rating")
-  local reliability_stars=$(generate_stars "$reliability_rating")
-  local security_stars=$(generate_stars "$security_rating")
+  # Extract Metrics for Overall Code
+  local name=$(echo "$overall_metrics_json" | jq -r '.component.name')
+  local ncloc=$(measure ncloc)
+  local code_smells=$(measure code_smells)
+  local bugs=$(measure bugs)
+  local vulnerabilities=$(measure vulnerabilities)
+  local security_hotspots=$(measure security_hotspots)
+  local sqale_rating=$(measure sqale_rating)
+  local reliability_rating=$(measure reliability_rating)
+  local security_rating=$(measure security_rating)
+  local security_review_rating=$(measure security_review_rating)
+  local coverage=$(measure coverage)
+  local duplicated_lines_density=$(measure duplicated_lines_density)
+  local quality_gate_status=$(echo "$overall_metrics_json" | jq -r '.component.measures[] | select(.metric == "quality_gate_details") | .value | fromjson | .level')
 
-  # Build the summary
-  local summary="# 🌟 **Scanwise Analysis Summary for $name** 🌟\n\n"
+  # The hidden marker identifies the sticky PR comment; the title text stays as a fallback for older comments.
+  local summary="<!-- scanwise-summary -->\n## Scanwise Analysis Summary: $name\n\n"
 
-  summary="$summary## 🆕 New code statistics 🆕\n\n"
+  # GitHub alert blocks give the gate a clear colored status without decorative emoji.
+  if [ "$quality_gate_status" = "OK" ]; then
+    summary="$summary> [!TIP]\n> **Quality Gate passed**\n\n"
+  else
+    summary="$summary> [!CAUTION]\n> **Quality Gate failed**\n\n"
+  fi
 
-  summary="$summary### Key values\n"
-  summary="$summary- **💡 Code Smells:** $new_code_smells\n"
-  summary="$summary- **🐞 Bugs:** $new_bugs\n"
-  summary="$summary- **🔒 Vulnerabilities:** $new_vulnerabilities\n"
-  summary="$summary- **🔥 Security Hotspots:** $new_security_hotspots\n\n"
+  summary="$summary### $(format_new_code_period "$new_code_period")\n\n"
+  summary="$summary| Bugs | Vulnerabilities | Code Smells | Security Hotspots |\n"
+  summary="$summary|-----:|----------------:|------------:|------------------:|\n"
+  summary="$summary| $new_bugs | $new_vulnerabilities | $new_code_smells | $new_security_hotspots |\n\n"
 
-  if [ "$repository" != "" ] && [ "$commit_sha" != "" ]; then
+  if [ "$new_total" -eq 0 ]; then
+    summary="${summary}No new issues or security hotspots introduced.\n\n"
+  elif [ "$repository" != "" ] && [ "$commit_sha" != "" ]; then
     # Link every new issue to the exact source line so the PR comment is actionable even without artifacts.
     new_findings_md=$(generate_new_findings_md "$new_issues_report_json_path" "$new_hotspots_report_json_path" "$repository" "$commit_sha")
     if [ "$new_findings_md" != "" ]; then
@@ -232,31 +311,37 @@ function generate_scanwise_analysis_summary_md() {
   fi
 
   if [ "$new_code_reports_link" != "" ]; then
-    summary="$summary### Issues and Security Hotspots Reports\n"
-    summary="${summary}[Click here to download the reports](${new_code_reports_link})\n\n"
+    summary="${summary}[Download new code reports](${new_code_reports_link})\n\n"
   fi
 
-  summary="$summary## 🔁 Overall code statistics 🔁\n\n"
-  summary="$summary### Key values\n"
-  summary="$summary- **📊 Lines of Code (LoC):** $ncloc\n"
-  summary="$summary- **💡 Code Smells:** $code_smells\n"
-  summary="$summary- **🐞 Bugs:** $bugs\n"
-  summary="$summary- **🔒 Vulnerabilities:** $vulnerabilities\n"
-  summary="$summary- **🔥 Security Hotspots:** $security_hotspots\n\n"
+  # In PRs the change-specific findings matter most, so tuck repository-wide stats behind a toggle.
+  if [ "$new_code_period" = "" ]; then
+    summary="$summary<details>\n<summary><strong>Overall code</strong></summary>\n\n"
+  else
+    summary="$summary### Overall code\n\n"
+  fi
+  summary="$summary| Metric | Value | Rating |\n"
+  summary="$summary|--------|------:|:------:|\n"
+  summary="$summary| Bugs | $(format_number "$bugs") | $(format_rating "$reliability_rating") |\n"
+  summary="$summary| Vulnerabilities | $(format_number "$vulnerabilities") | $(format_rating "$security_rating") |\n"
+  summary="$summary| Code Smells | $(format_number "$code_smells") | $(format_rating "$sqale_rating") |\n"
+  summary="$summary| Security Hotspots | $(format_number "$security_hotspots") | $(format_rating "$security_review_rating") |\n"
+  summary="$summary| Coverage | $(format_percent "$coverage") | |\n"
+  summary="$summary| Duplications | $(format_percent "$duplicated_lines_density") | |\n"
+  summary="$summary| Lines of Code | $(format_number "$ncloc") | |\n\n"
 
-  summary="$summary### Ratings\n"
-  summary="$summary- **💎 Maintainability:** $sqale_stars\n"
-  summary="$summary- **⚙️ Reliability:** $reliability_stars\n"
-  summary="$summary- **🔐 Security:** $security_stars\n"
-  summary="$summary- **🛡 Test Coverage:** $coverage%\n"
-  summary="$summary- **🌀 Duplicated Lines Density:** $duplicated_lines_density%\n\n"
-
-  summary="$summary### Quality Gate\n"
-  summary="$summary- **Status:** $(if [ "$quality_gate_status" = "OK" ]; then echo "✅ **PASSED**"; else echo "❌ **FAILED**"; fi)\n\n"
+  if [ "$new_code_period" = "" ]; then
+    summary="$summary</details>\n\n"
+  fi
 
   if [ "$overall_code_reports_link" != "" ]; then
-    summary="$summary### Issues and Security Hotspots Reports\n"
-    summary="${summary}[Click here to download the reports](${overall_code_reports_link})"
+    summary="${summary}[Download overall reports](${overall_code_reports_link})\n\n"
+  fi
+
+  if [ "$commit_sha" != "" ]; then
+    summary="${summary}<sub>Analyzed commit ${commit_sha:0:7} with Scanwise</sub>"
+  else
+    summary="${summary}<sub>Analyzed with Scanwise</sub>"
   fi
 
   printf "%b" "$summary"

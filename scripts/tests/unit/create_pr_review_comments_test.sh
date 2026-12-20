@@ -113,8 +113,7 @@ test_build_comment_body() {
 
   output=$(bash -c "source $CREATE_REVIEW_COMMENTS_SCRIPT && build_comment_body '$finding_json'" 2>&1)
 
-  assert_contains "$output" "**Scanwise SECURITY_HOTSPOT (HIGH)**"
-  assert_contains "$output" 'Rule: `javascript:S1523`'
+  assert_contains "$output" '**Scanwise: Security Hotspot** · High · `javascript:S1523`'
   assert_contains "$output" "Make sure this code is not vulnerable to code injection."
   assert_contains "$output" "<!-- scanwise-finding:hotspot-key -->"
 

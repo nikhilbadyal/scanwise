@@ -38,45 +38,18 @@ test_create_overall_issues_report_json() {
   echo "✅ test_create_overall_issues_report_json passed"
 }
 
-test_create_pr_issues_report_json() {
-  # Mock curl commands and date functions with a valid pagination structure
-  function curl {
-    echo '{"issues": [{"severity": "MAJOR", "component": "test:file", "creationDate": "2023-01-01T12:00:00+0000", "message": "Test issue"}], "paging": {"pageIndex": 1, "pageSize": 500, "total": 1}}'
-    return 0
-  }
-  export -f curl
+test_period_to_days() {
+  # Branch-mode hotspot filtering must understand the same period units as the issues API.
+  assert_contains "$(bash -c "source $FETCH_REPORTS_SCRIPT && period_to_days 30d")" "30"
+  assert_contains "$(bash -c "source $FETCH_REPORTS_SCRIPT && period_to_days 1w")" "7"
+  assert_contains "$(bash -c "source $FETCH_REPORTS_SCRIPT && period_to_days 1m2w")" "44"
 
-  function date {
-    # Keep the legacy PR-filter test portable on macOS, where GNU date's -d option is unavailable.
-    echo "2023-01-01T00:00:00+0000"
-  }
-  export -f date
-  
-  # Create temporary files for results and inputs
-  tmp_output=$(mktemp)
-  tmp_input=$(mktemp)
-  
-  # Create a temporary file with commit dates
-  echo "2023-01-01T00:00:00Z user@example.com" > "$tmp_input"
-  
-  # Execute the function with a mock
-  export SONAR_INSTANCE_PORT=9000
-  export SONAR_PROJECT_NAME="test-project"
-  
-  bash -c "source $FETCH_REPORTS_SCRIPT && create_pr_issues_report_json $tmp_output $tmp_input" 2>&1
-  
-  # Check that the file was created and contains the expected data
-  assert_file_exists "$tmp_output"
-  content=$(cat "$tmp_output")
-  assert_contains "$content" "severity"
-  assert_contains "$content" "MAJOR"
-  assert_contains "$content" "Test issue"
-  
-  # Clean up
-  rm "$tmp_output" "$tmp_input"
-  unset -f date
-  
-  echo "✅ test_create_pr_issues_report_json passed"
+  if bash -c "source $FETCH_REPORTS_SCRIPT && period_to_days 3x" >/dev/null 2>&1; then
+    echo "❌ period_to_days accepted an invalid period"
+    exit 1
+  fi
+
+  echo "✅ test_period_to_days passed"
 }
 
 test_create_n_days_issues_report_json() {
@@ -299,7 +272,7 @@ test_hotspots_null_pagination_handling() {
 # Run all tests
 run_tests() {
   test_create_overall_issues_report_json
-  test_create_pr_issues_report_json
+  test_period_to_days
   test_create_n_days_issues_report_json
   test_create_diff_issues_report_json
   test_create_diff_hotspots_report_json

@@ -114,9 +114,12 @@ function build_comment_body() {
   local finding_json="$1"
 
   # Keep inline comments concise because the sticky summary links to full context and reports.
+  # Sonar enums read as shouting in review threads; title-case them to match the summary comment.
   jq -r '
-    "**Scanwise \(.kind) (\(.severity))**\n\n" +
-    "Rule: `\(.rule)`\n\n" +
+    def humanize:
+      tostring | ascii_downcase | split("_") | map((.[0:1] | ascii_upcase) + .[1:]) | join(" ");
+
+    "**Scanwise: \(.kind | humanize)** · \(.severity | humanize) · `\(.rule)`\n\n" +
     "\(.message)\n\n" +
     "<!-- scanwise-finding:\(.marker) -->"
   ' <<< "$finding_json"

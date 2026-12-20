@@ -130,40 +130,45 @@ jobs:
 <details open>
 <summary><i>Show</i></summary>
 
-# 🌟 **Scanwise Analysis Summary for scanwise** 🌟
+## Scanwise Analysis Summary: scanwise
 
-## 🆕 New code statistics 🆕
+> [!TIP]
+> **Quality Gate passed**
 
-### Key values
-- **💡 Code Smells:** 6
-- **🐞 Bugs:** 3
-- **🔒 Vulnerabilities:** 1
-- **🔥 Security Hotspots:** 3
+### New code in this pull request
 
-### Issues and Security Hotspots Reports
-[Click here to download the reports]()
+| Bugs | Vulnerabilities | Code Smells | Security Hotspots |
+|-----:|----------------:|------------:|------------------:|
+| 3 | 1 | 6 | 3 |
 
-## 🔁 Overall code statistics 🔁
+#### New findings
 
-### Key values
-- **📊 Lines of Code (LoC):** 38
-- **💡 Code Smells:** 6
-- **🐞 Bugs:** 3
-- **🔒 Vulnerabilities:** 1
-- **🔥 Security Hotspots:** 3
+| Type | Severity | Location | Rule | Message |
+|------|----------|----------|------|---------|
+| Bug | Blocker | [integration-test/src/main/java/com/example/BadCodeExample.java:45]() | `java:S2095` | Use try-with-resources or close this "FileWriter" in a "finally" clause. |
+| Vulnerability | Blocker | [integration-test/src/main/java/com/example/BadCodeExample.java:29]() | `java:S6437` | Revoke and change this password, as it is compromised. |
+| Security Hotspot | High | [integration-test/src/main/java/com/example/BadCodeExample.java:31]() | `java:S2077` | Make sure using a dynamically formatted SQL query is safe here. |
 
-### Ratings
-- **💎 Maintainability:** ★★★★★
-- **⚙️ Reliability:** ★☆☆☆☆
-- **🔐 Security:** ★☆☆☆☆
-- **🛡 Test Coverage:** 0.00%
-- **🌀 Duplicated Lines Density:** 0.0%
+[Download new code reports]()
 
-### Quality Gate
-- **Status:** ✅ **PASSED**
+<details>
+<summary><strong>Overall code</strong></summary>
 
-### Issues and Security Hotspots Reports
-[Click here to download the reports]()
+| Metric | Value | Rating |
+|--------|------:|:------:|
+| Bugs | 3 | E |
+| Vulnerabilities | 1 | E |
+| Code Smells | 6 | A |
+| Security Hotspots | 3 | E |
+| Coverage | 0.0% | |
+| Duplications | 0.0% | |
+| Lines of Code | 38 | |
+
+</details>
+
+[Download overall reports]()
+
+<sub>Analyzed commit fa19318 with Scanwise</sub>
 </details>
 </blockquote>
 
@@ -172,7 +177,7 @@ jobs:
 <details>
 <summary><i>Show</i></summary>
 
-### 🌟 **Scanwise overall Issues Details for scanwise** 🌟
+## Scanwise Issues Report: scanwise
 
 | Type | Severity | File | Line | Effort | Author | Rule | Message |
 |------|----------|------|------|--------|--------|------|---------|
@@ -194,7 +199,7 @@ jobs:
 <details>
 <summary><i>Show</i></summary>
 
-### 🌟 **Scanwise overall security hotspots to review for scanwise** 🌟
+## Scanwise Security Hotspots Report: scanwise
 | Category | Vuln. Probability | File | Line | Author | Rule | Message |
 |----------|-------------------|------|------|--------|------|---------|
 | auth | HIGH | integration-test/src/main/java/com/example/BadCodeExample.java | 17 | test@example.com | java:S2068 | 'PASSWORD' detected in this expression, review this potentially hard-coded password. |

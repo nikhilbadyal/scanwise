@@ -49,7 +49,7 @@ EOF
     echo "${CLI_NAME} results     : show scan results and download the metric json (sonar-metrics.json) in current directory"
     echo "${CLI_NAME} reindex     : to reindex the issues in the sonarqube database"
     echo ''
-    echo "${CLI_NAME} start       : start SonarQube Service docker instance with creds: admin/scanwise"
+    echo "${CLI_NAME} start       : start SonarQube Service docker instance with creds: admin/Son@rless123"
     echo "${CLI_NAME} stop        : stop SonarQube Service docker instance"
     echo ''
     echo "${CLI_NAME} uninstall   : uninstall all scriptlets and docker instances"
@@ -96,7 +96,7 @@ function start() {
         exit 1
     fi
 
-    # 2. Reset admin password to scanwise123
+    # 2. Reset admin password to Son@rless123
     curl -s -X POST -u "admin:admin" \
         -d "login=admin&previousPassword=admin&password=Son@rless123" \
         "http://localhost:${SONAR_INSTANCE_PORT}/api/users/change_password"
@@ -188,7 +188,7 @@ function scan() {
         # Wait on the scan's own background task so repeated PR base/head scans cannot read stale analysis data.
         wait_for_analysis_task "${SONAR_METADATA_DIR}/report-task.txt"
         echo "SonarQube scanning done"
-        echo "Use webui http://localhost:${SONAR_INSTANCE_PORT} (admin/scanwise) or 'scanwise results' to get scan outputs"
+        echo "Use webui http://localhost:${SONAR_INSTANCE_PORT} (admin/Son@rless123) or 'scanwise results' to get scan outputs"
     else
         # Propagate scanner failures so GitHub Actions cannot continue with stale or incomplete report data.
         printf '\nSonarQube scanning failed!\n'
@@ -223,6 +223,8 @@ function reindex() {
     done
 
     echo "⛔ Timeout after $TIMEOUT seconds checking reindexing completion in logs."
+    # Fail loudly: continuing would fetch reports from a partially indexed issue database.
+    exit 1
 }
 
 function docker-deps-get() {

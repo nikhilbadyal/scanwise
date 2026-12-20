@@ -446,6 +446,8 @@ runs:
         SONAR_PROJECT_NAME: ${{inputs.sonar-project-name}}
         SCANWISE_REPOSITORY: ${{ github.repository }}
         SCANWISE_COMMIT_SHA: ${{ steps.setup.outputs.head_sha || github.sha }}
+        # PR runs diff against the base commit; only branch runs use the age-based window.
+        SCANWISE_NEW_CODE_PERIOD: ${{ steps.setup.outputs.mode == 'BRANCH' && inputs.new-code-n-days || '' }}
       shell: bash
       run: |
         if [ ${{ contains(fromJSON(inputs.reports-scopes), 'new') }} == "true" ]; then
@@ -462,7 +464,8 @@ runs:
           "$new_issues_reports_link" \
           "$overall_issues_reports_link" \
           "$SCANWISE_REPOSITORY" \
-          "$SCANWISE_COMMIT_SHA"
+          "$SCANWISE_COMMIT_SHA" \
+          "$SCANWISE_NEW_CODE_PERIOD"
         )
 
         # Save Summary
@@ -476,7 +479,8 @@ runs:
       with:
         issue-number: ${{ steps.setup.outputs.pr_number }}
         comment-author: 'github-actions[bot]'
-        body-includes: Scanwise Analysis Summary
+        # Match the hidden marker, or the title on comments posted before the marker existed.
+        body-regex: '<!-- scanwise-summary -->|Scanwise Analysis Summary'
 
     - name: Create Or Update Comment
       uses: peter-evans/create-or-update-comment@e8674b075228eee787fea43ef493e45ece1004c9 # v5.0.0

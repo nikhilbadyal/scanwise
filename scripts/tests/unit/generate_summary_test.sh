@@ -36,7 +36,7 @@ EOF
   # Check that the output file was created and contains the expected data
   assert_file_exists "$output_file"
   content=$(cat "$output_file")
-  assert_contains "$content" "### 🌟 **Scanwise overall Issues Details for tests** 🌟"
+  assert_contains "$content" "## Scanwise Issues Report: tests"
   assert_contains "$content" "MAJOR"
   assert_contains "$content" "Test issue"
   
@@ -73,7 +73,7 @@ EOF
   # Check that the output file was created and contains the expected data
   assert_file_exists "$output_file"
   content=$(cat "$output_file")
-  assert_contains "$content" "### 🌟 **Scanwise overall security hotspots to review for tests** 🌟"
+  assert_contains "$content" "## Scanwise Security Hotspots Report: tests"
   assert_contains "$content" "MEDIUM"
   assert_contains "$content" "Test hotspot"
   
@@ -116,7 +116,9 @@ EOF
 
   output=$(bash -c "source $GENERATE_SUMMARY_SCRIPT && generate_new_findings_md $issues_file $hotspots_file owner/repo abc123" 2>&1)
 
-  assert_contains "$output" "### New findings"
+  assert_contains "$output" "#### New findings"
+  assert_contains "$output" "| Vulnerability | Critical |"
+  assert_contains "$output" "| Security Hotspot | High |"
   assert_contains "$output" "[src/app.js:4](https://github.com/owner/repo/blob/abc123/src/app.js#L4)"
   assert_contains "$output" "javascript:S1523"
   assert_contains "$output" "[src/config.js:8](https://github.com/owner/repo/blob/abc123/src/config.js#L8)"
@@ -148,7 +150,7 @@ EOF
 
   output=$(bash -c "source $GENERATE_SUMMARY_SCRIPT && emit_github_annotations $issues_file $hotspots_file" 2>&1)
 
-  assert_contains "$output" "::warning file=src/app.js,line=12,title=CODE_SMELL javascript%3AS106::Replace this console call"
+  assert_contains "$output" "::warning file=src/app.js,line=12,title=Scanwise Code Smell (Major)%3A javascript%3AS106::Replace this console call"
 
   rm "$issues_file" "$hotspots_file"
 
@@ -180,7 +182,7 @@ EOF
   "component": {
     "name": "tests",
     "measures": [
-      {"metric": "ncloc", "value": "10"},
+      {"metric": "ncloc", "value": "12345"},
       {"metric": "code_smells", "value": "1"},
       {"metric": "bugs", "value": "0"},
       {"metric": "vulnerabilities", "value": "1"},
@@ -198,14 +200,81 @@ EOF
 
   output=$(SONAR_GITROOT="$tmp_dir" SONAR_METRICS_PATH="sonar-metrics.json" bash -c "source $GENERATE_SUMMARY_SCRIPT && generate_scanwise_analysis_summary_md $issues_file $hotspots_file '' '' owner/repo abc123" 2>&1)
 
-  assert_contains "$output" "### New findings"
-  assert_contains "$output" "## 🔁 Overall code statistics 🔁"
-  assert_not_contains "$output" "|## 🔁 Overall code statistics 🔁"
+  assert_contains "$output" "## Scanwise Analysis Summary: tests"
+  assert_contains "$output" "### New code in this pull request"
+  assert_contains "$output" "#### New findings"
+  assert_contains "$output" "<!-- scanwise-summary -->"
+  assert_contains "$output" "<summary><strong>Overall code</strong></summary>"
+  assert_contains "$output" "</details>"
+  assert_not_contains "$output" "|<details>"
+  assert_contains "$output" "> **Quality Gate passed**"
+  assert_contains "$output" "| Vulnerabilities | 1 | A |"
+  assert_contains "$output" "| Lines of Code | 12,345 | |"
+  assert_contains "$output" "Analyzed commit abc123"
 
   rm -rf "$tmp_dir"
   rm "$issues_file" "$hotspots_file"
 
   echo "✅ test_generate_scanwise_analysis_summary_spacing passed"
+}
+
+test_generate_scanwise_analysis_summary_clean() {
+  # A clean run should say so plainly, show a failed gate clearly, and render missing measures as dashes.
+  tmp_dir=$(mktemp -d)
+  issues_file=$(mktemp)
+  hotspots_file=$(mktemp)
+
+  echo "[]" > "$issues_file"
+  echo "[]" > "$hotspots_file"
+  cat > "$tmp_dir/sonar-metrics.json" << EOF
+{
+  "component": {
+    "name": "tests",
+    "measures": [
+      {"metric": "ncloc", "value": "111831"},
+      {"metric": "code_smells", "value": "69"},
+      {"metric": "bugs", "value": "0"},
+      {"metric": "vulnerabilities", "value": "11"},
+      {"metric": "security_hotspots", "value": "39"},
+      {"metric": "sqale_rating", "value": "1.0"},
+      {"metric": "reliability_rating", "value": "1.0"},
+      {"metric": "security_rating", "value": "5.0"},
+      {"metric": "duplicated_lines_density", "value": "0.4"},
+      {"metric": "quality_gate_details", "value": "{\"level\":\"ERROR\"}"}
+    ]
+  }
+}
+EOF
+
+  # Branch runs pass the age window, which should be spelled out in the heading.
+  output=$(SONAR_GITROOT="$tmp_dir" SONAR_METRICS_PATH="sonar-metrics.json" bash -c "source $GENERATE_SUMMARY_SCRIPT && generate_scanwise_analysis_summary_md $issues_file $hotspots_file '' '' owner/repo abc123 30d" 2>&1)
+
+  assert_contains "$output" "### New code (last 30 days)"
+  assert_contains "$output" "### Overall code"
+  assert_not_contains "$output" "<details>"
+  assert_contains "$output" "> [!CAUTION]"
+  assert_contains "$output" "> **Quality Gate failed**"
+  assert_contains "$output" "No new issues or security hotspots introduced."
+  assert_not_contains "$output" "New findings"
+  assert_contains "$output" "| Vulnerabilities | 11 | E |"
+  assert_contains "$output" "| Security Hotspots | 39 | - |"
+  assert_contains "$output" "| Coverage | - | |"
+  assert_contains "$output" "| Lines of Code | 111,831 | |"
+
+  rm -rf "$tmp_dir"
+  rm "$issues_file" "$hotspots_file"
+
+  echo "✅ test_generate_scanwise_analysis_summary_clean passed"
+}
+
+test_format_new_code_period() {
+  # Period labels should read naturally for common Sonar values and fall back verbatim otherwise.
+  assert_contains "$(bash -c "source $GENERATE_SUMMARY_SCRIPT && format_new_code_period ''")" "New code in this pull request"
+  assert_contains "$(bash -c "source $GENERATE_SUMMARY_SCRIPT && format_new_code_period 1w")" "New code (last 1 week)"
+  assert_contains "$(bash -c "source $GENERATE_SUMMARY_SCRIPT && format_new_code_period 3m")" "New code (last 3 months)"
+  assert_contains "$(bash -c "source $GENERATE_SUMMARY_SCRIPT && format_new_code_period 1m2w")" "New code (last 1m2w)"
+
+  echo "✅ test_format_new_code_period passed"
 }
 
 # Run all tests
@@ -215,6 +284,8 @@ run_tests() {
   test_generate_new_findings_md
   test_emit_github_annotations
   test_generate_scanwise_analysis_summary_spacing
+  test_generate_scanwise_analysis_summary_clean
+  test_format_new_code_period
 
   echo "✅ All generate-summary-and-reports.sh tests passed"
 }
